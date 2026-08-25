@@ -1039,30 +1039,88 @@ require('lazy').setup({
   },
   { -- Highlight, edit, and navigate code
     'nvim-treesitter/nvim-treesitter',
+    -- The `master` branch is frozen and unsupported on Nvim 0.12: its custom
+    -- query directives still assume the pre-0.11 "one TSNode per capture" match
+    -- API, so e.g. markdown fenced code blocks throw on every redraw. `main` is
+    -- a full rewrite that leans on Nvim's built-in treesitter instead.
+    branch = 'main',
+    lazy = false, -- `main` does not support lazy-loading
     build = ':TSUpdate',
-    -- nvim-treesitter made `main` its default branch: a ground-up rewrite that
-    -- removed the `nvim-treesitter.configs` module this config uses. Pin to the
-    -- stable `master` branch so `main = 'nvim-treesitter.configs'` below resolves.
-    branch = 'master',
-    main = 'nvim-treesitter.configs', -- Sets main module to use for opts
-    -- [[ Configure Treesitter ]] See `:help nvim-treesitter`
-    opts = {
-      ensure_installed = { 'bash', 'c', 'diff', 'html', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'query', 'swift', 'vim', 'vimdoc' },
-      -- Autoinstall languages that are not installed
-      auto_install = true,
-      highlight = {
-        enable = true,
-        -- Some languages depend on vim's regex highlighting system (such as Ruby) for indent rules.
-        --  If you are experiencing weird indenting issues, add the language to
-        --  the list of additional_vim_regex_highlighting and disabled languages for indent.
-        additional_vim_regex_highlighting = { 'ruby' },
-      },
-      indent = { enable = true, disable = { 'ruby' } },
-    },
-    -- There are additional nvim-treesitter modules that you can use to interact
-    -- with nvim-treesitter. You should go explore a few and see what interests you:
-    --
-    --    - Incremental selection: Included, see `:help nvim-treesitter-incremental-selection-mod`
+    config = function()
+      local ts = require 'nvim-treesitter'
+
+      -- Parsers *and* queries install here; nvim-treesitter prepends it to 'rtp'.
+      ts.setup { install_dir = vim.fn.stdpath 'data' .. '/site' }
+
+      -- Parsers to keep on hand. A no-op for anything already installed.
+      ts.install {
+        'bash',
+        'c',
+        'diff',
+        'html',
+        'lua',
+        'luadoc',
+        'markdown',
+        'markdown_inline',
+        'query',
+        'swift',
+        'vim',
+        'vimdoc',
+      }
+
+      -- `main` ships only parsers and queries. Highlight, indent, and
+      -- auto-install were `master` modules, so they're ours to wire up now.
+      local available ---@type table<string, true>?
+      local function installable(lang)
+        if not available then
+          available = {}
+          for _, l in ipairs(ts.get_available()) do
+            available[l] = true
+          end
+        end
+        return available[lang] == true
+      end
+
+      --- Start treesitter on `buf`. Returns false if the parser isn't there yet.
+      local function attach(buf, lang)
+        if not vim.api.nvim_buf_is_valid(buf) or not pcall(vim.treesitter.start, buf, lang) then
+          return false
+        end
+        if lang == 'ruby' then
+          -- Ruby's indent rules lean on Vim's regex engine, so leave it running
+          -- next to treesitter and skip treesitter indent (as `master` did).
+          vim.bo[buf].syntax = 'ON'
+        else
+          -- Treesitter indent is this plugin's own (experimental) feature, and
+          -- only works where it ships an `indents` query.
+          local ok, indents = pcall(vim.treesitter.query.get, lang, 'indents')
+          if ok and indents then
+            vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+          end
+        end
+        return true
+      end
+
+      vim.api.nvim_create_autocmd('FileType', {
+        group = vim.api.nvim_create_augroup('kickstart-treesitter', { clear = true }),
+        callback = function(ev)
+          local lang = vim.treesitter.language.get_lang(vim.bo[ev.buf].filetype)
+          if not lang or attach(ev.buf, lang) then
+            return
+          end
+          -- No parser yet: fetch it, then attach. This is the old `auto_install`.
+          if installable(lang) then
+            ts.install({ lang }):await(vim.schedule_wrap(function(err)
+              if not err then
+                attach(ev.buf, lang)
+              end
+            end))
+          end
+        end,
+      })
+    end,
+
+    -- Companion plugins worth a look, all rewritten for `main` as well:
     --    - Show your current context: https://github.com/nvim-treesitter/nvim-treesitter-context
     --    - Treesitter + textobjects: https://github.com/nvim-treesitter/nvim-treesitter-textobjects
   },
