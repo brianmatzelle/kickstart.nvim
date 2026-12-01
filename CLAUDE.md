@@ -43,6 +43,7 @@ Currently configured servers (init.lua:673-703):
 - `lua_ls` - Lua language server
 - `jdtls` - Java language server  
 - `pyright` - Python language server
+- `ts_ls` - TypeScript/JavaScript (incl. React .jsx/.tsx)
 
 Additional servers can be added to the `servers` table in init.lua.
 
